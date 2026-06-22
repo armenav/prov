@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from langchain_core.messages import AIMessage, HumanMessage
 
+from agent import nodes as nodes_module
 from agent.circuit_breaker import CircuitBreaker
 from agent.nodes import (
     ToolDecision,
@@ -12,6 +13,7 @@ from agent.nodes import (
     make_synthesize_node,
     make_web_node,
 )
+from agent.tools import ToolError
 from tests.fakes import FakeLLM
 
 
@@ -96,6 +98,26 @@ def test_rag_node_degrades_when_breaker_open():
     state["needed_tools"] = ["rag"]
     state["query"] = "vacation policy"
     out = node(state)
+    assert "rag" in out["degraded_tools"]
+    assert out["errors"]
+
+
+def test_rag_node_degrades_on_persistent_tool_error(monkeypatch):
+    calls = {"n": 0}
+
+    def boom(query):
+        calls["n"] += 1
+        raise ToolError("simulated outage")
+
+    monkeypatch.setattr(nodes_module, "rag_search", boom)
+    breaker = CircuitBreaker("rag", failure_threshold=10, reset_timeout=10)
+    node = make_rag_node(breaker, max_attempts=3)
+    state = base_state("vacation policy")
+    state["needed_tools"] = ["rag"]
+    state["query"] = "vacation policy"
+
+    out = node(state)
+    assert calls["n"] == 3  # retried up to max_attempts, never raised
     assert "rag" in out["degraded_tools"]
     assert out["errors"]
 
